@@ -1,14 +1,67 @@
+// =========================================================
+// KONFIGURASI CLOUD DATABASE (FIREBASE FIRESTORE)
+// =========================================================
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCx7_JbQYJrG3bEIwOuFbrSjNomZUS670c",
+  authDomain: "aplikasi-absensi-2da3c.firebaseapp.com",
+  projectId: "aplikasi-absensi-2da3c",
+  storageBucket: "aplikasi-absensi-2da3c.firebasestorage.app",
+  messagingSenderId: "1095458977779",
+  appId: "1:1095458977779:web:7cb88a5ce6b6c23f2e8486",
+  measurementId: "G-LP6T762DT3",
+};
+
+const COLLECTION_NAME = "horizon_attendance_records";
+const STORAGE_KEY = "absensi_mahasiswa_data";
+const AUTH_STORAGE_KEY = "horizon_auth_session";
+
+let db = null;
+let isCloudEnabled = false;
+let unsubscribeHistory = null;
+let cachedRecords = [];
+
 let mediaStream = null;
 let currentCoords = null;
 let currentUser = null;
 let currentRole = "student"; // "student" | "lecturer"
 let selectedLoginRole = "student";
 
-const STORAGE_KEY = "absensi_mahasiswa_data";
-const AUTH_STORAGE_KEY = "horizon_auth_session";
-
 // Clean up any previously cached custom background
 localStorage.removeItem("horizon_custom_bg");
+
+// Inisialisasi Firebase Firestore
+function initCloudDatabase() {
+  const hasConfig =
+    typeof firebase !== "undefined" &&
+    FIREBASE_CONFIG.apiKey &&
+    !FIREBASE_CONFIG.apiKey.startsWith("ISI_");
+
+  if (hasConfig) {
+    try {
+      if (!firebase.apps.length) {
+        firebase.initializeApp(FIREBASE_CONFIG);
+      }
+      db = firebase.firestore();
+      isCloudEnabled = true;
+    } catch (err) {
+      console.error("Firebase init failed, falling back to localStorage:", err);
+      isCloudEnabled = false;
+    }
+  }
+  updateSyncBadge();
+}
+
+function updateSyncBadge() {
+  const badge = document.getElementById("syncStatusBadge");
+  if (!badge) return;
+  if (isCloudEnabled) {
+    badge.textContent = "Cloud Sync Active";
+    badge.classList.add("is-cloud");
+  } else {
+    badge.textContent = "Local Device Only";
+    badge.classList.remove("is-cloud");
+  }
+}
 
 // Login Elements
 const loginScreen = document.getElementById("loginScreen");
@@ -196,17 +249,20 @@ function enterApp(userId, role = "student") {
   loginScreen.classList.add("hidden");
   appWrapper.classList.add("active");
 
-  // Dosen langsung diarahkan ke History untuk memantau & export Excel; Mahasiswa ke Session
   const initialTab = currentRole === "lecturer" ? "viewRiwayat" : "viewSesi";
   switchTab(initialTab);
   requestAnimationFrame(() => moveDockIndicator(initialTab));
 
   fetchLocation();
-  renderTable();
+  subscribeHistory();
 }
 
 function exitApp() {
   stopCamera();
+  if (unsubscribeHistory) {
+    unsubscribeHistory();
+    unsubscribeHistory = null;
+  }
   currentUser = null;
   currentRole = "student";
   localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -249,23 +305,6 @@ loginForm.addEventListener("submit", (e) => {
 btnLogout.addEventListener("click", () => {
   exitApp();
 });
-
-// Restore saved session if present
-const rawSavedSession =
-  localStorage.getItem(AUTH_STORAGE_KEY) ||
-  sessionStorage.getItem(AUTH_STORAGE_KEY);
-
-if (rawSavedSession) {
-  try {
-    const parsed = JSON.parse(rawSavedSession);
-    if (parsed && parsed.id) {
-      setLoginRole(parsed.role || "student");
-      enterApp(parsed.id, parsed.role || "student");
-    }
-  } catch {
-    enterApp(rawSavedSession, "student");
-  }
-}
 
 // 1. Clock & Date
 function updateClock() {
@@ -385,8 +424,8 @@ btnToggleCamera.addEventListener("click", () => {
   }
 });
 
-// 4. Capture Photo & Save Attendance
-btnCaptureSubmit.addEventListener("click", () => {
+// 4. Capture Photo & Save Attendance (Cloud Synced)
+btnCaptureSubmit.addEventListener("click", async () => {
   const matkul = mataKuliahInput.value.trim();
   const status = statusHadirSelect.value;
 
@@ -418,8 +457,9 @@ btnCaptureSubmit.addEventListener("click", () => {
   void shutterFlash.offsetWidth;
   shutterFlash.classList.add("flash-active");
 
-  const width = videoEl.videoWidth || 640;
-  const height = videoEl.videoHeight || 480;
+  // Ukuran gambar dioptimalkan (480x360) agar ringan saat sinkronisasi cloud
+  const width = 480;
+  const height = 360;
   canvasEl.width = width;
   canvasEl.height = height;
 
@@ -444,7 +484,7 @@ btnCaptureSubmit.addEventListener("click", () => {
     hour12: false,
   });
 
-  const barHeight = 46;
+  const barHeight = 42;
   ctx.fillStyle = "rgba(16, 4, 7, 0.82)";
   ctx.fillRect(0, height - barHeight, width, barHeight);
 
@@ -456,25 +496,25 @@ btnCaptureSubmit.addEventListener("click", () => {
   ctx.stroke();
 
   ctx.fillStyle = "#DFC286";
-  ctx.font = "bold 12px sans-serif";
-  ctx.fillText(`${currentUser} • ${timestamp} WIB`, 12, height - 26);
+  ctx.font = "bold 11px sans-serif";
+  ctx.fillText(`${currentUser} • ${timestamp} WIB`, 10, height - 24);
 
   ctx.fillStyle = "#F7F4F5";
-  ctx.font = "11px sans-serif";
+  ctx.font = "10px sans-serif";
   ctx.fillText(
     `Location: ${currentCoords.lat}, ${currentCoords.lng} (±${currentCoords.acc}m)`,
-    12,
-    height - 10,
+    10,
+    height - 9,
   );
 
-  const photoDataUrl = canvasEl.toDataURL("image/jpeg", 0.82);
+  const photoDataUrl = canvasEl.toDataURL("image/jpeg", 0.72);
 
   previewEl.src = photoDataUrl;
   previewEl.style.display = "block";
   videoEl.style.display = "none";
 
   const record = {
-    id: Date.now(),
+    createdAt: Date.now(),
     nim: currentUser,
     matkul,
     status,
@@ -484,26 +524,45 @@ btnCaptureSubmit.addEventListener("click", () => {
     foto: photoDataUrl,
   };
 
-  const existing = getRecords();
-  existing.unshift(record);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(existing));
+  btnCaptureSubmit.disabled = true;
+  btnCaptureSubmit.textContent = "Saving...";
 
-  renderTable();
-  showAlert(
-    `Attendance (${currentUser}) has been saved to History.`,
-    "success",
-  );
-
-  setTimeout(() => {
-    if (mediaStream) {
-      previewEl.style.display = "none";
-      videoEl.style.display = "block";
+  try {
+    if (isCloudEnabled && db) {
+      await db.collection(COLLECTION_NAME).add(record);
+    } else {
+      const localExisting = getLocalRecords();
+      localExisting.unshift(record);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(localExisting));
+      cachedRecords = localExisting;
+      renderTable();
     }
-  }, 2500);
+
+    showAlert(
+      `Attendance (${currentUser}) has been saved to History.`,
+      "success",
+    );
+  } catch (err) {
+    console.error("Failed to save attendance:", err);
+    showAlert(
+      "Failed to sync attendance to server. Check your internet connection.",
+      "error",
+    );
+  } finally {
+    btnCaptureSubmit.textContent = "Take Photo";
+    btnCaptureSubmit.disabled = !mediaStream;
+
+    setTimeout(() => {
+      if (mediaStream) {
+        previewEl.style.display = "none";
+        videoEl.style.display = "block";
+      }
+    }, 2500);
+  }
 });
 
-// 5. History Table & Excel (.xlsx) Export (Lecturer Only)
-function getRecords() {
+// 5. Real-Time Shared History & Excel (.xlsx) Export
+function getLocalRecords() {
   try {
     return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
   } catch {
@@ -511,9 +570,44 @@ function getRecords() {
   }
 }
 
+function subscribeHistory() {
+  if (unsubscribeHistory) {
+    unsubscribeHistory();
+    unsubscribeHistory = null;
+  }
+
+  if (isCloudEnabled && db) {
+    const tbody = document.getElementById("historyTableBody");
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Syncing attendance records...</td></tr>`;
+
+    unsubscribeHistory = db
+      .collection(COLLECTION_NAME)
+      .orderBy("createdAt", "desc")
+      .onSnapshot(
+        (snapshot) => {
+          cachedRecords = snapshot.docs.map((doc) => ({
+            docId: doc.id,
+            ...doc.data(),
+          }));
+          renderTable();
+        },
+        (error) => {
+          console.error("Firestore sync error:", error);
+          showHistoryAlert(
+            "Cloud sync error. Check Firestore rules.",
+            "error",
+          );
+        },
+      );
+  } else {
+    cachedRecords = getLocalRecords();
+    renderTable();
+  }
+}
+
 function renderTable() {
   const tbody = document.getElementById("historyTableBody");
-  const records = getRecords();
+  const records = cachedRecords;
 
   if (records.length > 0) {
     historyCountBadge.textContent = records.length;
@@ -566,7 +660,7 @@ btnExportExcel.addEventListener("click", () => {
     return;
   }
 
-  const records = getRecords();
+  const records = cachedRecords;
   if (records.length === 0) {
     showHistoryAlert("No data available to export.", "error");
     return;
@@ -594,7 +688,7 @@ btnExportExcel.addEventListener("click", () => {
   const worksheet = XLSX.utils.json_to_sheet(worksheetData);
 
   worksheet["!cols"] = [
-    { wch: 5 }, // No
+    { wch: 5 },  // No
     { wch: 22 }, // Student ID / Account
     { wch: 22 }, // Course
     { wch: 26 }, // Time
@@ -613,15 +707,34 @@ btnExportExcel.addEventListener("click", () => {
   showHistoryAlert("Attendance exported to Excel (.xlsx).", "success");
 });
 
-btnClearHistory.addEventListener("click", () => {
+btnClearHistory.addEventListener("click", async () => {
   if (currentRole !== "lecturer") {
     showHistoryAlert("Only lecturers can clear attendance history.", "error");
     return;
   }
 
-  if (confirm("Delete all attendance history?")) {
-    localStorage.removeItem(STORAGE_KEY);
-    renderTable();
+  if (!confirm("Delete all attendance history across all devices?")) {
+    return;
+  }
+
+  try {
+    if (isCloudEnabled && db) {
+      const snapshot = await db.collection(COLLECTION_NAME).get();
+      const docs = snapshot.docs;
+      for (let i = 0; i < docs.length; i += 400) {
+        const batch = db.batch();
+        docs.slice(i, i + 400).forEach((doc) => batch.delete(doc.ref));
+        await batch.commit();
+      }
+      showHistoryAlert("All cloud attendance records deleted.", "success");
+    } else {
+      localStorage.removeItem(STORAGE_KEY);
+      cachedRecords = [];
+      renderTable();
+    }
+  } catch (err) {
+    console.error("Failed to clear history:", err);
+    showHistoryAlert("Failed to delete records from server.", "error");
   }
 });
 
@@ -632,4 +745,23 @@ function showAlert(message, type) {
 
 function hideAlert() {
   statusAlert.classList.remove("show");
+}
+
+// Start Cloud DB & Restore Session
+initCloudDatabase();
+
+const rawSavedSession =
+  localStorage.getItem(AUTH_STORAGE_KEY) ||
+  sessionStorage.getItem(AUTH_STORAGE_KEY);
+
+if (rawSavedSession) {
+  try {
+    const parsed = JSON.parse(rawSavedSession);
+    if (parsed && parsed.id) {
+      setLoginRole(parsed.role || "student");
+      enterApp(parsed.id, parsed.role || "student");
+    }
+  } catch {
+    enterApp(rawSavedSession, "student");
+  }
 }
