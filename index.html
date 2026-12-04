@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Attendance System - Horizon University</title>
+    <!-- Library SheetJS untuk export langsung ke format Excel (.xlsx) -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- =========================================================
+         1. LOGIN PAGE (STUDENT & LECTURER)
+         ========================================================= -->
+    <div class="login-screen" id="loginScreen">
+      <div class="login-card">
+        <div class="login-header">
+          <img
+            src="Horizon-University.webp"
+            alt="Horizon University Logo"
+            class="login-logo"
+          />
+          <div class="login-univ">Horizon University Indonesia</div>
+          <div class="login-campus">Karawang</div>
+          <h2 class="login-subtitle">Sign in to your account</h2>
+        </div>
+
+        <!-- Role Switcher: Student / Lecturer -->
+        <div class="role-switcher" role="tablist" aria-label="Select Account Role">
+          <div class="role-pill-bg" id="rolePillBg"></div>
+          <button
+            type="button"
+            class="role-tab active"
+            id="roleStudent"
+            data-role="student"
+            aria-selected="true"
+          >
+            Student
+          </button>
+          <button
+            type="button"
+            class="role-tab"
+            id="roleLecturer"
+            data-role="lecturer"
+            aria-selected="false"
+          >
+            Lecturer
+          </button>
+        </div>
+
+        <form id="loginForm">
+          <div class="form-group">
+            <label for="loginNim" id="loginIdLabel">Student ID</label>
+            <input
+              type="text"
+              id="loginNim"
+              placeholder="Enter your Student ID"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="loginPassword">Password</label>
+            <div class="password-wrapper">
+              <input
+                type="password"
+                id="loginPassword"
+                placeholder="Enter your password"
+                required
+              />
+              <button
+                type="button"
+                class="toggle-password"
+                id="btnTogglePassword"
+                aria-label="Show or hide password"
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="login-options">
+            <label class="remember-label">
+              <input type="checkbox" id="rememberMe" />
+              <span>Remember me</span>
+            </label>
+          </div>
+
+          <button type="submit" class="btn-login" id="btnLoginSubmit">
+            Sign In as Student
+          </button>
+          <div class="alert alert-error" id="loginAlert"></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         2. ATTENDANCE PAGE (AFTER LOGIN)
+         ========================================================= -->
+    <div class="app-wrapper" id="appWrapper">
+      <header class="navbar">
+        <div class="brand">
+          <img
+            src="Horizon-University.webp"
+            alt="Horizon University Logo"
+            class="brand-logo"
+          />
+          <div class="brand-text">
+            <h1>Horizon University</h1>
+            <p id="navbarSubtitle">Student Attendance</p>
+          </div>
+        </div>
+
+        <div class="nav-right">
+          <div class="clock-box">
+            <div class="clock-time" id="liveClock">00:00:00 WIB</div>
+            <div class="clock-date" id="liveDate">Loading date...</div>
+          </div>
+
+          <div class="user-session">
+            <span class="user-role-badge" id="activeRoleBadge">Student</span>
+            <span class="user-nim" id="activeUserLabel">ID: -</span>
+            <button type="button" class="btn-logout" id="btnLogout">
+              Back
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="container">
+        <!-- VIEW 1 (LEFT BAR): LECTURE SESSION & LOCATION -->
+        <section class="tab-view active view-narrow" id="viewSesi">
+          <div class="card">
+            <div class="card-header">
+              <h2>Lecture Session</h2>
+              <span class="badge-gold" id="sessionNimBadge">-</span>
+            </div>
+
+            <form id="attendanceForm" onsubmit="return false;">
+              <div class="form-group">
+                <label for="mataKuliah">Course</label>
+                <select id="mataKuliah" required>
+                  <option value="" disabled selected>Select a course</option>
+                  <option value="Calculus">Calculus</option>
+                  <option value="Programming">Programming</option>
+                  <option value="JavaScript">JavaScript</option>
+                  <option value="Algorithms">Algorithms</option>
+                  <option value="GWEP">GWEP</option>
+                  <option value="Indonesian Language">
+                    Indonesian Language
+                  </option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="statusHadir">Presence</label>
+                <select id="statusHadir">
+                  <option value="Present">Present</option>
+                  <option value="Permit">Permit</option>
+                  <option value="Absent">Absent</option>
+                </select>
+              </div>
+            </form>
+
+            <!-- Location Panel -->
+            <div class="location-panel">
+              <div class="location-top">
+                <span class="location-title">Your location</span>
+                <button type="button" class="btn-link" id="btnRefreshGps">
+                  Refresh Location
+                </button>
+              </div>
+              <div class="location-coords" id="gpsCoords">
+                Finding location...
+              </div>
+              <div class="location-sub" id="gpsAccuracy">
+                Make sure browser location permission is enabled.
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" id="btnGoToCamera">
+                Continue &rarr;
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2 (CENTER BAR): ATTENDANCE CAMERA -->
+        <section class="tab-view view-camera" id="viewKamera">
+          <div class="card">
+            <div class="card-header">
+              <h2>Attendance Camera</h2>
+              <span class="badge-gold" id="camStatusBadge">Off</span>
+            </div>
+
+            <div class="camera-context-strip">
+              <div class="context-info" id="cameraContextText">
+                Course: <strong>Not selected</strong>
+              </div>
+              <button
+                type="button"
+                class="context-edit-btn"
+                id="btnEditSesiFromCam"
+              >
+                Change
+              </button>
+            </div>
+
+            <div class="camera-wrapper" id="cameraWrapper">
+              <div class="camera-placeholder" id="cameraPlaceholder">
+                <svg
+                  width="34"
+                  height="34"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"
+                  ></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                Click "Open Camera"
+              </div>
+
+              <video id="videoStream" autoplay playsinline></video>
+              <img id="photoPreview" alt="Attendance Photo Preview" />
+              <canvas id="captureCanvas" style="display: none"></canvas>
+              <div class="shutter-flash" id="shutterFlash"></div>
+
+              <div class="frame-guide guide-tl"></div>
+              <div class="frame-guide guide-tr"></div>
+              <div class="frame-guide guide-bl"></div>
+              <div class="frame-guide guide-br"></div>
+            </div>
+
+            <div class="btn-row">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                id="btnToggleCamera"
+              >
+                Open Camera
+              </button>
+              <button
+                type="button"
+                class="btn btn-primary"
+                id="btnCaptureSubmit"
+                disabled
+              >
+                Take Photo
+              </button>
+            </div>
+
+            <div class="alert" id="statusAlert"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3 (RIGHT BAR): ATTENDANCE HISTORY -->
+        <section class="tab-view" id="viewRiwayat">
+          <div class="card">
+            <div class="card-header">
+              <h2>Attendance History</h2>
+              <!-- Tombol Export Excel & Clear All hanya tampil untuk Lecturer -->
+              <div class="history-actions" id="historyActions">
+                <button type="button" class="btn-sm" id="btnExportExcel">
+                  Export Excel
+                </button>
+                <button type="button" class="btn-sm" id="btnClearHistory">
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Photo</th>
+                    <th>Student ID / Account</th>
+                    <th>Course</th>
+                    <th>Time</th>
+                    <th>Location</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="historyTableBody">
+                  <tr>
+                    <td colspan="6" class="empty-state">
+                      No attendance records yet.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="alert" id="historyAlert"></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- =========================================================
+           BOTTOM FLOATING GLASS BAR (CENTER CAMERA)
+           ========================================================= -->
+      <nav class="bottom-dock" aria-label="Main Navigation">
+        <div class="dock-indicator" id="dockIndicator"></div>
+
+        <button
+          type="button"
+          class="dock-item active"
+          id="navSesi"
+          data-target="viewSesi"
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+            ></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+          <span>Session</span>
+        </button>
+
+        <div class="dock-center-wrap">
+          <button
+            type="button"
+            class="dock-camera-btn"
+            id="navKamera"
+            data-target="viewKamera"
+            aria-label="Open Camera Page"
+          >
+            <svg
+              width="26"
+              height="26"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"
+              ></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+          </button>
+          <span class="dock-camera-label">Camera</span>
+        </div>
+
+        <button
+          type="button"
+          class="dock-item"
+          id="navRiwayat"
+          data-target="viewRiwayat"
+        >
+          <span class="history-badge-count" id="historyCountBadge">0</span>
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+          <span>History</span>
+        </button>
+      </nav>
+    </div>
+
+    <script src="script.js"></script>
+  </body>
+</html>
