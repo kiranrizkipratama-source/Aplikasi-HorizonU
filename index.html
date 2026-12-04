@@ -276,7 +276,10 @@
         <section class="tab-view" id="viewRiwayat">
           <div class="card">
             <div class="card-header">
-              <h2>Attendance History</h2>
+              <div class="history-title-group">
+                <h2>Attendance History</h2>
+                <span class="sync-badge" id="syncStatusBadge">Local Mode</span>
+              </div>
               <!-- Tombol Export Excel & Clear All hanya tampil untuk Lecturer -->
               <div class="history-actions" id="historyActions">
                 <button type="button" class="btn-sm" id="btnExportExcel">
@@ -399,6 +402,9 @@
       </nav>
     </div>
 
+    <!-- Firebase SDK (Cloud Database Sync Across All Devices) -->
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
     <script src="script.js"></script>
   </body>
 </html>
