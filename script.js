@@ -14,6 +14,7 @@ const FIREBASE_CONFIG = {
 const COLLECTION_NAME = "horizon_attendance_records";
 const STORAGE_KEY = "absensi_mahasiswa_data";
 const AUTH_STORAGE_KEY = "horizon_auth_session";
+const DEVICE_ID_KEY = "horizon_device_id";
 
 let db = null;
 let isCloudEnabled = false;
@@ -28,6 +29,22 @@ let selectedLoginRole = "student";
 
 // Clean up any previously cached custom background
 localStorage.removeItem("horizon_custom_bg");
+
+// ID unik permanen per perangkat / browser agar history mahasiswa terkunci di 1 device
+function getDeviceId() {
+  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+  if (!deviceId) {
+    const randomPart =
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+    deviceId = `dev_${randomPart}`;
+    localStorage.setItem(DEVICE_ID_KEY, deviceId);
+  }
+  return deviceId;
+}
+
+const CURRENT_DEVICE_ID = getDeviceId();
 
 // Inisialisasi Firebase Firestore
 function initCloudDatabase() {
@@ -86,6 +103,7 @@ const sessionNimBadge = document.getElementById("sessionNimBadge");
 const btnLogout = document.getElementById("btnLogout");
 
 // History Role-Restricted Elements
+const historyScopeBadge = document.getElementById("historyScopeBadge");
 const historyActions = document.getElementById("historyActions");
 const btnExportExcel = document.getElementById("btnExportExcel");
 const btnClearHistory = document.getElementById("btnClearHistory");
@@ -147,7 +165,7 @@ function setLoginRole(role) {
 roleStudentBtn.addEventListener("click", () => setLoginRole("student"));
 roleLecturerBtn.addEventListener("click", () => setLoginRole("lecturer"));
 
-// Apply Role Permissions inside App (Student vs Lecturer)
+// Apply Role Permissions inside App (Student vs Lecturer/Admin)
 function applyRolePermissions() {
   const isLecturer = currentRole === "lecturer";
 
@@ -155,6 +173,10 @@ function applyRolePermissions() {
     navbarSubtitle.textContent = "Lecturer Attendance Portal";
     activeRoleBadge.textContent = "Lecturer";
     activeRoleBadge.classList.add("is-lecturer");
+    if (historyScopeBadge) {
+      historyScopeBadge.textContent = "All Students (Admin)";
+      historyScopeBadge.classList.add("is-cloud");
+    }
     historyActions.style.display = "flex";
     btnExportExcel.style.display = "inline-flex";
     btnClearHistory.style.display = "inline-flex";
@@ -162,6 +184,10 @@ function applyRolePermissions() {
     navbarSubtitle.textContent = "Student Attendance";
     activeRoleBadge.textContent = "Student";
     activeRoleBadge.classList.remove("is-lecturer");
+    if (historyScopeBadge) {
+      historyScopeBadge.textContent = "My Device Only";
+      historyScopeBadge.classList.remove("is-cloud");
+    }
     historyActions.style.display = "none";
     btnExportExcel.style.display = "none";
     btnClearHistory.style.display = "none";
@@ -263,6 +289,7 @@ function exitApp() {
     unsubscribeHistory();
     unsubscribeHistory = null;
   }
+  cachedRecords = [];
   currentUser = null;
   currentRole = "student";
   localStorage.removeItem(AUTH_STORAGE_KEY);
@@ -424,7 +451,7 @@ btnToggleCamera.addEventListener("click", () => {
   }
 });
 
-// 4. Capture Photo & Save Attendance (Cloud Synced)
+// 4. Capture Photo & Save Attendance (Tagged with Student ID & Device ID)
 btnCaptureSubmit.addEventListener("click", async () => {
   const matkul = mataKuliahInput.value.trim();
   const status = statusHadirSelect.value;
@@ -515,6 +542,7 @@ btnCaptureSubmit.addEventListener("click", async () => {
 
   const record = {
     createdAt: Date.now(),
+    deviceId: CURRENT_DEVICE_ID,
     nim: currentUser,
     matkul,
     status,
@@ -561,13 +589,23 @@ btnCaptureSubmit.addEventListener("click", async () => {
   }
 });
 
-// 5. Real-Time Shared History & Excel (.xlsx) Export
+// 5. Role-Based History (Admin/Lecturer = All Records, Student = Own Device Only)
 function getLocalRecords() {
   try {
     return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
   } catch {
     return [];
   }
+}
+
+function getVisibleRecords() {
+  if (currentRole === "lecturer") {
+    return cachedRecords;
+  }
+  return cachedRecords.filter(
+    (item) =>
+      item.nim === currentUser && item.deviceId === CURRENT_DEVICE_ID,
+  );
 }
 
 function subscribeHistory() {
@@ -578,27 +616,53 @@ function subscribeHistory() {
 
   if (isCloudEnabled && db) {
     const tbody = document.getElementById("historyTableBody");
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Syncing attendance records...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Loading attendance records...</td></tr>`;
 
-    unsubscribeHistory = db
-      .collection(COLLECTION_NAME)
-      .orderBy("createdAt", "desc")
-      .onSnapshot(
-        (snapshot) => {
-          cachedRecords = snapshot.docs.map((doc) => ({
-            docId: doc.id,
-            ...doc.data(),
-          }));
-          renderTable();
-        },
-        (error) => {
-          console.error("Firestore sync error:", error);
-          showHistoryAlert(
-            "Cloud sync error. Check Firestore rules.",
-            "error",
-          );
-        },
-      );
+    if (currentRole === "lecturer") {
+      // Admin / Lecturer dapat melihat semua history dari semua device
+      unsubscribeHistory = db
+        .collection(COLLECTION_NAME)
+        .orderBy("createdAt", "desc")
+        .onSnapshot(
+          (snapshot) => {
+            cachedRecords = snapshot.docs.map((doc) => ({
+              docId: doc.id,
+              ...doc.data(),
+            }));
+            renderTable();
+          },
+          (error) => {
+            console.error("Firestore sync error:", error);
+            showHistoryAlert(
+              "Cloud sync error. Check Firestore rules.",
+              "error",
+            );
+          },
+        );
+    } else {
+      // Student hanya mengambil & melihat data dari device miliknya sendiri
+      unsubscribeHistory = db
+        .collection(COLLECTION_NAME)
+        .where("deviceId", "==", CURRENT_DEVICE_ID)
+        .onSnapshot(
+          (snapshot) => {
+            cachedRecords = snapshot.docs
+              .map((doc) => ({
+                docId: doc.id,
+                ...doc.data(),
+              }))
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            renderTable();
+          },
+          (error) => {
+            console.error("Firestore sync error:", error);
+            showHistoryAlert(
+              "Cloud sync error. Check Firestore rules.",
+              "error",
+            );
+          },
+        );
+    }
   } else {
     cachedRecords = getLocalRecords();
     renderTable();
@@ -607,7 +671,7 @@ function subscribeHistory() {
 
 function renderTable() {
   const tbody = document.getElementById("historyTableBody");
-  const records = cachedRecords;
+  const records = getVisibleRecords();
 
   if (records.length > 0) {
     historyCountBadge.textContent = records.length;
@@ -617,7 +681,11 @@ function renderTable() {
   }
 
   if (records.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No attendance records yet.</td></tr>`;
+    const emptyMessage =
+      currentRole === "lecturer"
+        ? "No attendance records yet."
+        : "No attendance records for your account on this device yet.";
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">${emptyMessage}</td></tr>`;
     return;
   }
 
@@ -660,7 +728,7 @@ btnExportExcel.addEventListener("click", () => {
     return;
   }
 
-  const records = cachedRecords;
+  const records = getVisibleRecords();
   if (records.length === 0) {
     showHistoryAlert("No data available to export.", "error");
     return;
